@@ -4,7 +4,7 @@
 -- 1. Define the physical properties with max friction (2.0 is the Roblox maximum).
 local highFrictionProps = PhysicalProperties.new(
     1,    -- Density (default)
-    2.0,  -- Friction (maximum value)
+    1.5,  -- Friction (max 2)
     0.5,  -- Elasticity (default)
     1,    -- FrictionWeight
     1     -- ElasticityWeight
