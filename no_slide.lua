@@ -1,37 +1,339 @@
--- LocalScript (put in StarterPlayerScripts or StarterCharacterScripts)
-local player = game.Players.LocalPlayer
+-- LocalScript (StarterPlayerScripts)
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
 
-local TARGET_DENSITY = 1
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
 
-local function setDensity(character)
-    -- Wait for the character to be fully loaded
-    character:WaitForChild("Humanoid")
-    character:WaitForChild("HumanoidRootPart")
-    -- Small delay to ensure all body parts have replicated
-    task.wait(0.5)
+-- ============================================================
+-- CONFIG / SAVE SYSTEM (per-account, saved to a file on executor)
+-- ============================================================
+local CONFIG_FOLDER = "MyHackConfigs"
+local CONFIG_PATH = CONFIG_FOLDER .. "/" .. player.UserId .. ".json"
 
-    for _, part in ipairs(character:GetDescendants()) do
-        if part:IsA("BasePart") then
-            local currentProps = part.CurrentPhysicalProperties
-            if currentProps then
-                part.CustomPhysicalProperties = PhysicalProperties.new(
-                    TARGET_DENSITY,
-                    currentProps.Friction,
-                    currentProps.Elasticity,
-                    1, 1
-                )
-            else
-                -- Fallback if current properties can't be read
-                part.CustomPhysicalProperties = PhysicalProperties.new(TARGET_DENSITY, 0.3, 0.5, 1, 1)
-            end
+-- Default config
+local config = {
+    densityEnabled = false,
+    densityValue = 3,
+    speedEnabled = false,
+    speedValue = 140,
+}
+
+-- Try to load saved config (requires executor with filesystem + JSON)
+local function loadConfig()
+    if not (isfile and readfile and pcall) then return end
+    local ok, data = pcall(function()
+        if isfile(CONFIG_PATH) then
+            return game:GetService("HttpService"):JSONDecode(readfile(CONFIG_PATH))
+        end
+    end)
+    if ok and type(data) == "table" then
+        for k, v in pairs(data) do
+            if config[k] ~= nil then config[k] = v end
         end
     end
 end
 
--- Apply on the character that already exists (e.g. if the script loads after spawn)
-if player.Character then
-    setDensity(player.Character)
+local function saveConfig()
+    if not (writefile and makefolder and pcall) then return end
+    pcall(function()
+        if not isfolder(CONFIG_FOLDER) then
+            makefolder(CONFIG_FOLDER)
+        end
+        writefile(CONFIG_PATH, game:GetService("HttpService"):JSONEncode(config))
+    end)
 end
 
--- Apply every time the character respawns
-player.CharacterAdded:Connect(setDensity)
+loadConfig()
+
+-- ============================================================
+-- DENSITY HANDLER
+-- ============================================================
+local function applyDensity(character)
+    if not config.densityEnabled then return end
+    character:WaitForChild("Humanoid")
+    character:WaitForChild("HumanoidRootPart")
+    task.wait(0.5)
+    for _, part in ipairs(character:GetDescendants()) do
+        if part:IsA("BasePart") then
+            local cur = part.CurrentPhysicalProperties
+            part.CustomPhysicalProperties = PhysicalProperties.new(
+                config.densityValue,
+                cur and cur.Friction or 0.3,
+                cur and cur.Elasticity or 0.5,
+                1, 1
+            )
+        end
+    end
+end
+
+-- ============================================================
+-- WALKSPEED HANDLER
+-- ============================================================
+local speedConnections = {}
+
+local function lockWalkSpeed(character)
+    local humanoid = character:WaitForChild("Humanoid")
+    if speedConnections[humanoid] then
+        speedConnections[humanoid]:Disconnect()
+        speedConnections[humanoid] = nil
+    end
+    if not config.speedEnabled then return end
+    humanoid.WalkSpeed = config.speedValue
+    speedConnections[humanoid] = humanoid:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+        if config.speedEnabled and humanoid.WalkSpeed ~= config.speedValue then
+            humanoid.WalkSpeed = config.speedValue
+        end
+    end)
+end
+
+-- ============================================================
+-- GUI
+-- ============================================================
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "HackGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 260, 0, 320)
+main.Position = UDim2.new(0, 20, 0, 20)
+main.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+main.BorderSizePixel = 0
+main.Active = true
+main.Draggable = true
+main.Parent = screenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = main
+
+-- Purple outline
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(160, 60, 255)
+stroke.Thickness = 2
+stroke.Parent = main
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 32)
+title.BackgroundTransparency = 1
+title.Text = "Config Panel"
+title.TextColor3 = Color3.fromRGB(220, 200, 255)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 16
+title.Parent = main
+
+-- ============================================================
+-- Helper: build a labeled switch row
+-- ============================================================
+local function makeSwitchRow(parent, labelText, yPos, getState, setState)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, -20, 0, 36)
+    row.Position = UDim2.new(0, 10, 0, yPos)
+    row.BackgroundTransparency = 1
+    row.Parent = parent
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(0, 150, 1, 0)
+    label.BackgroundTransparency = 1
+    label.Text = labelText
+    label.TextColor3 = Color3.fromRGB(230, 230, 230)
+    label.Font = Enum.Font.Gotham
+    label.TextSize = 14
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = row
+
+    -- Switch background
+    local switchBg = Instance.new("Frame")
+    switchBg.Size = UDim2.new(0, 50, 0, 26)
+    switchBg.Position = UDim2.new(1, -50, 0.5, -13)
+    switchBg.BackgroundColor3 = getState() and Color3.fromRGB(160, 60, 255) or Color3.fromRGB(70, 70, 80)
+    switchBg.BorderSizePixel = 0
+    switchBg.Parent = row
+    local sc = Instance.new("UICorner")
+    sc.CornerRadius = UDim.new(1, 0)
+    sc.Parent = switchBg
+
+    -- Knob
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.new(0, 20, 0, 20)
+    knob.Position = getState() and UDim2.new(1, -24, 0.5, -10) or UDim2.new(0, 4, 0.5, -10)
+    knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    knob.BorderSizePixel = 0
+    knob.Parent = switchBg
+    local kc = Instance.new("UICorner")
+    kc.CornerRadius = UDim.new(1, 0)
+    kc.Parent = knob
+
+    -- Button on top of switch for click
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 1, 0)
+    btn.BackgroundTransparency = 1
+    btn.Text = ""
+    btn.Parent = switchBg
+
+    local state = getState()
+
+    local function refresh()
+        TweenService:Create(switchBg, TweenInfo.new(0.15), {
+            BackgroundColor3 = state and Color3.fromRGB(160, 60, 255) or Color3.fromRGB(70, 70, 80)
+        }):Play()
+        TweenService:Create(knob, TweenInfo.new(0.15), {
+            Position = state and UDim2.new(1, -24, 0.5, -10) or UDim2.new(0, 4, 0.5, -10)
+        }):Play()
+    end
+
+    btn.MouseButton1Click:Connect(function()
+        state = not state
+        setState(state)
+        refresh()
+        saveConfig()
+    end)
+
+    return row
+end
+
+-- ============================================================
+-- Helper: slider row
+-- ============================================================
+local function makeSliderRow(parent, labelText, yPos, minVal, maxVal, getValue, setValue)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, -20, 0, 56)
+    row.Position = UDim2.new(0, 10, 0, yPos)
+    row.BackgroundTransparency = 1
+    row.Parent = parent
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 0, 20)
+    label.BackgroundTransparency = 1
+    label.Text = labelText .. ": " .. tostring(getValue())
+    label.TextColor3 = Color3.fromRGB(230, 230, 230)
+    label.Font = Enum.Font.Gotham
+    label.TextSize = 13
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = row
+
+    local barBg = Instance.new("Frame")
+    barBg.Size = UDim2.new(1, 0, 0, 8)
+    barBg.Position = UDim2.new(0, 0, 0, 32)
+    barBg.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+    barBg.BorderSizePixel = 0
+    barBg.Parent = row
+    local bc = Instance.new("UICorner")
+    bc.CornerRadius = UDim.new(1, 0)
+    bc.Parent = barBg
+
+    local fill = Instance.new("Frame")
+    fill.BackgroundColor3 = Color3.fromRGB(160, 60, 255)
+    fill.BorderSizePixel = 0
+    fill.Size = UDim2.new((getValue() - minVal) / (maxVal - minVal), 0, 1, 0)
+    fill.Parent = barBg
+    local fc = Instance.new("UICorner")
+    fc.CornerRadius = UDim.new(1, 0)
+    fc.Parent = fill
+
+    local knobBtn = Instance.new("TextButton")
+    knobBtn.Size = UDim2.new(0, 16, 0, 16)
+    knobBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+    knobBtn.Position = UDim2.new((getValue() - minVal) / (maxVal - minVal), 0, 0.5, 0)
+    knobBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    knobBtn.BorderSizePixel = 0
+    knobBtn.Text = ""
+    knobBtn.Parent = barBg
+    local kc2 = Instance.new("UICorner")
+    kc2.CornerRadius = UDim.new(1, 0)
+    kc2.Parent = knobBtn
+
+    local dragging = false
+
+    local function updateFromX(x)
+        local rel = math.clamp((x - barBg.AbsolutePosition.X) / barBg.AbsoluteSize.X, 0, 1)
+        local val = math.floor(minVal + rel * (maxVal - minVal))
+        setValue(val)
+        label.Text = labelText .. ": " .. tostring(val)
+        local t = (val - minVal) / (maxVal - minVal)
+        fill.Size = UDim2.new(t, 0, 1, 0)
+        knobBtn.Position = UDim2.new(t, 0, 0.5, 0)
+    end
+
+    knobBtn.MouseButton1Down:Connect(function()
+        dragging = true
+    end)
+    barBg.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            updateFromX(input.Position.X)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            updateFromX(input.Position.X)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+            saveConfig()
+        end
+    end)
+
+    return row
+end
+
+-- ============================================================
+-- BUILD GUI CONTENT
+-- ============================================================
+makeSwitchRow(main, "Density Enabled", 40,
+    function() return config.densityEnabled end,
+    function(v)
+        config.densityEnabled = v
+        if v and player.Character then applyDensity(player.Character) end
+    end
+)
+
+makeSliderRow(main, "Density", 80, 0, 10,
+    function() return config.densityValue end,
+    function(v)
+        config.densityValue = v
+        if config.densityEnabled and player.Character then applyDensity(player.Character) end
+    end
+)
+
+makeSwitchRow(main, "Speed Enabled", 145,
+    function() return config.speedEnabled end,
+    function(v)
+        config.speedEnabled = v
+        if v and player.Character then lockWalkSpeed(player.Character) end
+    end
+)
+
+makeSliderRow(main, "WalkSpeed", 185, 16, 300,
+    function() return config.speedValue end,
+    function(v)
+        config.speedValue = v
+        if config.speedEnabled and player.Character then
+            local h = player.Character:FindFirstChildOfClass("Humanoid")
+            if h then h.WalkSpeed = v end
+        end
+    end
+)
+
+-- ============================================================
+-- CHARACTER SPAWN HOOKS
+-- ============================================================
+local function onCharacter(character)
+    if config.densityEnabled then
+        task.spawn(applyDensity, character)
+    end
+    if config.speedEnabled then
+        lockWalkSpeed(character)
+    end
+end
+
+if player.Character then onCharacter(player.Character) end
+player.CharacterAdded:Connect(onCharacter)
+
+-- Save on exit
+game:BindToClose(saveConfig)
+player.OnTeleport:Connect(saveConfig)
