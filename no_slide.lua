@@ -131,7 +131,6 @@ title.TextSize = 16
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Parent = main
 
--- Content container so we can hide/show everything below the title
 local content = Instance.new("Frame")
 content.Name = "Content"
 content.Size = UDim2.new(1, 0, 1, -32)
@@ -235,7 +234,7 @@ local function makeSwitchRow(parent, labelText, yPos, getState, setState)
 end
 
 -- ============================================================
--- Slider row (with step support + drag that doesn't fire on panel drag)
+-- Slider row (step support + drag that doesn't fire on panel drag)
 -- ============================================================
 local function makeSliderRow(parent, labelText, yPos, minVal, maxVal, step, getValue, setValue)
     local row = Instance.new("Frame")
@@ -293,7 +292,6 @@ local function makeSliderRow(parent, labelText, yPos, minVal, maxVal, step, getV
         local raw = minVal + rel * (maxVal - minVal)
         local val = math.floor(raw / step + 0.5) * step
         val = math.clamp(val, minVal, maxVal)
-        -- round to avoid floating point ugliness
         val = tonumber(string.format("%.2f", val))
         setValue(val)
         label.Text = labelText .. ": " .. tostring(val)
@@ -381,5 +379,12 @@ end
 if player.Character then onCharacter(player.Character) end
 player.CharacterAdded:Connect(onCharacter)
 
-game:BindToClose(saveConfig)
+-- Save on teleport and periodically as a fallback
 player.OnTeleport:Connect(saveConfig)
+
+task.spawn(function()
+    while true do
+        task.wait(30)
+        saveConfig()
+    end
+end)
