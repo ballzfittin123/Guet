@@ -1,7 +1,7 @@
 -- LocalScript (put in StarterPlayerScripts or StarterCharacterScripts)
 local player = game.Players.LocalPlayer
 
-local TARGET_DENSITY = 4.5
+local TARGET_DENSITY = 1.25
 
 local function setDensity(character)
     -- Wait for the character to be fully loaded
